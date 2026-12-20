@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
 import json
+import urllib.error
 import urllib.request
 import urllib.parse
 from datetime import datetime
@@ -25,37 +26,43 @@ QUERY_TYPE      = "Top"      # "Top" or "Latest"
 OUTPUT_FILE     = "data/twitter_dolo365_results.json"
 # ─────────────────────────────────────────────────────────────────────────────
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # Never forward the API key to a redirect target.
+
+
 def scrape_twitter(query: str, query_type: str = "Top") -> list[dict]:
-    print(f"🔗 Connecting to twitterapi.io...", file=sys.stderr)
-    
-    if not TWITTER_API_KEY:
-        print("❌ Error: TWITTER_API_KEY not found in .env", file=sys.stderr)
-        return []
+    """Fetch one search page. An unavailable source is not an empty result."""
+    origin = os.getenv("X_SEARCH_ORIGIN", "").strip()
+    key = os.getenv("X_SEARCH_KEY", "").strip()
+    if origin or key:
+        parsed = urllib.parse.urlsplit(origin)
+        if (not key or parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+            raise RuntimeError("Set a trusted HTTPS X_SEARCH_ORIGIN and its own X_SEARCH_KEY.")
+    else:
+        origin, key = "https://api.twitterapi.io", TWITTER_API_KEY
+        if not key:
+            raise RuntimeError("Twitter search is not configured.")
 
-    # Construct the URL
-    safe_query = urllib.parse.quote(query)
-    url = f"https://api.twitterapi.io/twitter/tweet/advanced_search?query={safe_query}&queryType={query_type}"
-    
-    print(f"🚀 Fetching search results for: '{query}'", file=sys.stderr)
-    print(f"   Query Type: {query_type}", file=sys.stderr)
-    print(f"{'─'*55}", file=sys.stderr)
-
+    params = urllib.parse.urlencode({"query": query, "queryType": query_type})
     req = urllib.request.Request(
-        url, 
-        headers={'X-API-Key': TWITTER_API_KEY}
+        f"{origin.rstrip('/')}/twitter/tweet/advanced_search?{params}",
+        headers={"X-API-Key": key},
     )
-    
     try:
-        with urllib.request.urlopen(req, timeout=15) as response:
-            data = json.loads(response.read().decode('utf-8'))
-    except Exception as e:
-        print(f"❌ Error fetching from Twitter: {e}", file=sys.stderr)
-        return []
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=15) as response:
+            data = json.load(response)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 410:
+            raise RuntimeError("X search endpoint retired (410). Check X_SEARCH_ORIGIN and X_SEARCH_KEY.") from exc
+        raise RuntimeError(f"X search failed (HTTP {exc.code}).") from exc
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Unable to read X search results.") from exc
 
-    print(f"✅ Fetched results successfully.", file=sys.stderr)
-    print(f"{'─'*55}", file=sys.stderr)
-
-    tweets_data = data.get("tweets", [])
+    if not isinstance(data, dict) or data.get("status") == "error" or not isinstance(data.get("tweets"), list):
+        raise RuntimeError("Invalid X search response.")
+    tweets_data = data["tweets"]
     posts = []
     
     for item in tweets_data:
@@ -91,10 +98,14 @@ def scrape_twitter(query: str, query_type: str = "Top") -> list[dict]:
 def main():
     start = datetime.now()
 
-    posts = scrape_twitter(SEARCH_QUERY, QUERY_TYPE)
+    try:
+        posts = scrape_twitter(SEARCH_QUERY, QUERY_TYPE)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return
 
     if not posts:
-        print("⚠️  No posts returned. Check your API token or search query.")
+        print("⚠️  No matching posts returned.")
         return
 
     # Save to JSON

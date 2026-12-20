@@ -52,9 +52,22 @@ def crawl_twitter(project_id: int = 1, query: str = "dolo 650 medicine side effe
         twitter_crawler.OUTPUT_FILE = settings.TWITTER_JSON_PATH
         posts = twitter_crawler.scrape_twitter(query)
 
-        if posts:
-            with open(settings.TWITTER_JSON_PATH, "w", encoding="utf-8") as f:
-                json.dump(posts, f, ensure_ascii=False, indent=2, default=str)
+        # An empty page must not replay a previous crawl's file for this project.
+        if not posts:
+            with SessionLocal() as session:
+                log = session.get(CrawlLog, log_id)
+                if log:
+                    log.status = "success"
+                    log.posts_found = 0
+                    log.finished_at = datetime.now(timezone.utc)
+                    session.commit()
+            return {
+                "status": "success", "posts_crawled": 0,
+                "raw_storage": {"source": "twitter", "total": 0, "stored": 0, "skipped": 0},
+            }
+
+        with open(settings.TWITTER_JSON_PATH, "w", encoding="utf-8") as f:
+            json.dump(posts, f, ensure_ascii=False, indent=2, default=str)
 
         # ── Phase 1: Store RawPosts immediately (no NLP, non-blocking) ──────
         # Decoupled from NLP so the crawler returns fast and MCP never hangs.
