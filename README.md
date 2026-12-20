@@ -52,6 +52,11 @@ An isolated post is a data point; a corroborated thread is a signal.
 ### 1. Environment Configuration
 Create a `.env` file based on `.env.example`. You must provide:
 - `GROQ_API_KEY`: For Llama 3.3 MCP routing.
+- Optional X crawler: set `X_SEARCH_ORIGIN` (a trusted HTTPS origin with no path) and
+  `X_SEARCH_KEY` from the same service in the backend environment. Restart the
+  API and workers. One search page per query may be billable. Only use an approved
+  service for the search terms you send. Removing both variables restores the
+  `TWITTER_API_KEY` path to [TwitterAPI.io](https://twitterapi.io/), now retired.
 - `NVIDIA_API_KEY`: For agentic forum structure analysis.
 - `FIRECRAWL_API_KEY`: For the crawling engine.
 - `SARVAM_API_KEY`: For regional translation.

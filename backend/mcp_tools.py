@@ -85,7 +85,7 @@ class TwitterTool:
             from tasks.crawl_twitter import crawl_twitter
             result = await asyncio.to_thread(crawl_twitter, project_id=project_id, query=safe_query)
             return {
-                "success": True,
+                "success": result.get("status") == "success",
                 "tool": "twitter_crawler",
                 "query": safe_query,
                 "result": result
